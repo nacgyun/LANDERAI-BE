@@ -166,9 +166,21 @@ jobs:
 
       - name: Smoke test Chromium
         run: |
-          docker run --rm --read-only --tmpfs /tmp:rw,exec,size=512m \
+          docker run --rm -i --read-only --tmpfs /tmp:rw,exec,size=512m \
+            -e AWS_LAMBDA_FUNCTION_NAME=revision-worker-smoke-test \
             --user 10001:10001 --entrypoint python revision-worker:ci \
-            -c 'from playwright.sync_api import sync_playwright; p = sync_playwright().start(); b = p.chromium.launch(headless=True); page = b.new_page(); page.set_content("<h1>OK</h1>"); assert page.locator("h1").inner_text() == "OK"; b.close(); p.stop()'
+            - <<'PY'
+          from app.revision_patching.engine import apply_patch_plan
+
+          result = apply_patch_plan(
+              '<html><body><h1 id="title">Old</h1></body></html>',
+              {"version": "1", "patches": [{
+                  "op": "set_text", "selector": "#title", "expected_count": 1,
+                  "expected_text": "Old", "value": "New",
+              }]},
+          )
+          assert '<h1 id="title">New</h1>' in result["html"]
+          PY
 
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v6.1.1

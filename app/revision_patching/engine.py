@@ -1,5 +1,6 @@
 """Python-controlled atomic DOM/CSS application using Chromium's native CSS parser."""
 from pathlib import Path
+import os
 import time
 
 from app.revision_patching.schema import PatchPlan, CSS_PROPERTIES, ATTRIBUTES, BOOLEAN_ATTRIBUTES
@@ -22,12 +23,23 @@ def apply_patch_plan(source_html, plan, chromium_path=None, *, correct_korean_pa
     formatting. Application checks are at desktop 1440x900; media rules are retained,
     but this function does not claim mobile/user-intent/preservation evaluation.
     """
+    from playwright.sync_api import Error as PlaywrightError
+
+    try:
+        return _apply_patch_plan(source_html, plan, chromium_path, correct_korean_particles)
+    except PlaywrightError as exc:
+        raise PatchError('browser_execution_failed', str(exc)) from exc
+
+
+def _apply_patch_plan(source_html, plan, chromium_path, correct_korean_particles):
     from playwright.sync_api import sync_playwright
 
     started = time.perf_counter()
     plan = plan if isinstance(plan, PatchPlan) else PatchPlan.model_validate(plan)
     with sync_playwright() as p:
         kwargs = {'headless': True}
+        if os.environ.get('AWS_LAMBDA_FUNCTION_NAME'):
+            kwargs['args'] = ['--single-process', '--no-zygote', '--disable-gpu']
         if chromium_path:
             kwargs['executable_path'] = chromium_path
         browser = p.chromium.launch(**kwargs)
