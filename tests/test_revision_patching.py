@@ -1,5 +1,6 @@
 import json
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 from app.revision_patching.hybrid import revise_landing_page_hybrid
 from app.revision_patching.engine import PatchError
@@ -115,3 +116,37 @@ def test_thirty_patches_go_directly_to_full_fallback():
     assert result.metadata["full_attempts"] == 1
     assert (input_tokens, output_tokens) == (400, 420)
     assert len(completions.calls) == 1
+
+
+def test_lambda_browser_crash_goes_directly_to_full_fallback(monkeypatch):
+    from playwright.sync_api import Error
+
+    monkeypatch.setenv("AWS_LAMBDA_FUNCTION_NAME", "revision-worker-test")
+    playwright = MagicMock()
+    chromium = playwright.__enter__.return_value.chromium
+    browser = chromium.launch.return_value
+    browser.new_context.return_value.new_page.side_effect = Error("Target crashed")
+    monkeypatch.setattr("playwright.sync_api.sync_playwright", lambda: playwright)
+
+    client, completions = _client(_response(_text_plan()))
+    source_html = "<html><head><title>Shop</title></head><body><h1 id='title'>Old</h1></body></html>"
+    full = LandingPageGenerationResponse(
+        title="Full",
+        html=("<html><head><style>body{color:black}</style></head><body>New"
+              "<script>document.body.dataset.ready='1'</script></body></html>"),
+    )
+    result, input_tokens, output_tokens = revise_landing_page_hybrid(
+        source_html=source_html,
+        revision_prompt="Change Old to New",
+        client=client,
+        full_generator=lambda _source, _request: (full, 300, 400),
+    )
+
+    assert result.metadata["final_route"] == "FULL"
+    assert result.metadata["fallback_reason"] == "browser_execution_failed"
+    assert result.metadata["patch_attempts"] == 1
+    assert result.metadata["full_attempts"] == 1
+    assert (input_tokens, output_tokens) == (400, 420)
+    assert len(completions.calls) == 1
+    assert "--single-process" in chromium.launch.call_args.kwargs["args"]
+    browser.close.assert_called_once()
