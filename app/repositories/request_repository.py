@@ -359,6 +359,8 @@ def complete_landing_page_revision(
     input_tokens: int,
     output_tokens: int,
     generation_metadata: dict[str, Any] | None = None,
+    page_features: dict[str, Any] | None = None,
+    feature_schema_version: str | None = None,
     updated_at: str,
 ) -> None:
     def serialize_map(value: dict[str, Any]) -> dict[str, Any]:
@@ -382,6 +384,8 @@ def complete_landing_page_revision(
                         "revision_input_tokens = :input_tokens, "
                         "revision_output_tokens = :output_tokens, "
                         "revision_generation = :generation_metadata, "
+                        "page_features = :page_features, "
+                        "feature_schema_version = :feature_schema_version, "
                         "updated_at = :updated_at"
                     ),
                     "ConditionExpression": (
@@ -399,7 +403,9 @@ def complete_landing_page_revision(
                             ":input_tokens": input_tokens,
                             ":output_tokens": output_tokens,
                             ":generation_metadata": generation_metadata or {},
-                            ":updated_at": updated_at,
+                            ":page_features": page_features,
+                            ":feature_schema_version": feature_schema_version, 
+                            ":updated_at": updated_at,     
                         }
                     ),
                 }

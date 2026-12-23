@@ -104,7 +104,11 @@ class RevisionStorageTests(unittest.TestCase):
             patch.object(
                 revision_service,
                 "get_landing_page_request",
-                return_value={"request_id": "req_123", "user_id": "user_1"},
+                return_value={
+                    "request_id": "req_123",
+                    "user_id": "user_1",
+                    "industry": "cafe",
+                },
             ),
             patch.object(
                 revision_service,
@@ -141,6 +145,88 @@ class RevisionStorageTests(unittest.TestCase):
             "revisions/rev_new/index.html",
         )
         fail.assert_not_called()
+
+    def test_revision_completes_when_page_feature_extraction_fails(self):
+        generated = SimpleNamespace(
+            title="Revised page",
+            html="<html>revised</html>",
+        )
+
+        with (
+            patch.object(
+                revision_service,
+                "get_landing_page_revision",
+                side_effect=[
+                    {
+                        "revision_id": "rev_new",
+                        "request_id": "req_123",
+                        "source_revision_id": "rev_source",
+                        "revision_prompt": "Make the CTA blue",
+                        "status": "QUEUED",
+                    },
+                    {
+                        "revision_id": "rev_source",
+                        "request_id": "req_123",
+                        "status": "COMPLETED",
+                        "html_s3_bucket": "page-bucket",
+                        "html_s3_key": "source/index.html",
+                    },
+                ],
+            ),
+            patch.object(
+                revision_service,
+                "get_landing_page_request",
+                return_value={
+                    "request_id": "req_123",
+                    "user_id": "user_1",
+                },
+            ),
+            patch.object(
+                revision_service,
+                "get_landing_page_html",
+                return_value="<html>source</html>",
+            ),
+            patch.object(
+                revision_service,
+                "revise_landing_page",
+                return_value=(generated, 100, 200),
+            ),
+            patch.object(
+                revision_service,
+                "upload_landing_page_revision_html",
+                return_value={
+                    "html_s3_bucket": "page-bucket",
+                    "html_s3_key": "revisions/rev_new/index.html",
+                },
+            ),
+            patch.object(
+                revision_service,
+                "mark_landing_page_revision_processing",
+            ) as processing,
+            patch.object(
+                revision_service,
+                "complete_landing_page_revision",
+            ) as complete,
+            patch.object(
+                revision_service,
+                "mark_landing_page_revision_failed",
+            ) as fail,
+        ):
+            revision_service.process_landing_page_revision(
+                "req_123", "rev_new"
+            )
+
+        processing.assert_called_once()
+        complete.assert_called_once()
+        fail.assert_not_called()
+
+        self.assertIsNone(
+            complete.call_args.kwargs["page_features"]
+        )
+
+        self.assertIsNone(
+            complete.call_args.kwargs["feature_schema_version"]
+        )
 
     def test_revision_processing_marks_failed_without_advancing_pointer(self):
         with (
