@@ -12,3 +12,4 @@ app/benchmark/
 benchmarks/
 docker-compose.dynamodb-benchmark.yml
 test_api.py
+landerai_patch_eval/

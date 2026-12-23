@@ -1,6 +1,17 @@
-name: Deploy Lambda
+name: Backend CI/CD
 
 on:
+  pull_request:
+    branches:
+      - develop
+      - main
+  workflow_dispatch:
+    inputs:
+      bootstrap_revision_worker:
+        description: Push the initial revision worker image for Terraform migration
+        type: boolean
+        required: true
+        default: true
   push:
     branches:
       - develop
@@ -8,7 +19,6 @@ on:
 
 permissions:
   contents: read
-  id-token: write
 
 env:
   AWS_REGION: ap-northeast-2
@@ -22,12 +32,10 @@ env:
     design_plan_lambda
     landing_page_variant_lambda
     persist_result_lambda
-    revision_worker_lambda
 
 jobs:
-  deploy:
+  static-analysis:
     runs-on: ubuntu-latest
-    environment: ${{ github.ref_name == 'main' && 'prod' || 'dev' }}
 
     steps:
       - name: Checkout
@@ -38,12 +46,28 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
 
-      - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@v6.1.1
+      - name: Install static analysis tools
+        run: python -m pip install ruff
+
+      - name: Check Python syntax
+        run: python -m compileall -q app
+
+      - name: Run Ruff
+        run: ruff check app tests --select E9,F
+
+  build:
+    needs: static-analysis
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
         with:
-          role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
-          role-session-name: landerai-${{ env.DEPLOY_ENV }}-be-lambda-deploy
-          aws-region: ${{ env.AWS_REGION }}
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
 
       - name: Build Lambda package
         run: |
@@ -79,6 +103,37 @@ jobs:
           print(zip_path.stat().st_size)
           PY
 
+      - name: Upload Lambda package
+        uses: actions/upload-artifact@v4
+        with:
+          name: landerai-be-lambda
+          path: build/landerai-be-lambda.zip
+          if-no-files-found: error
+          retention-days: 1
+
+  deploy:
+    if: github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-latest
+    environment: ${{ github.ref_name == 'main' && 'prod' || 'dev' }}
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - name: Download Lambda package
+        uses: actions/download-artifact@v4
+        with:
+          name: landerai-be-lambda
+          path: build
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v6.1.1
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
+          role-session-name: landerai-${{ env.DEPLOY_ENV }}-be-lambda-deploy
+          aws-region: ${{ env.AWS_REGION }}
+
       - name: Deploy Lambda package
         run: |
           set -euo pipefail
@@ -94,3 +149,70 @@ jobs:
               --function-name "${function_name}" \
               --region "${AWS_REGION}"
           done
+
+  revision-worker-image:
+    if: github.event_name != 'pull_request'
+    needs: static-analysis
+    runs-on: ubuntu-24.04-arm
+    environment: ${{ github.ref_name == 'main' && 'prod' || 'dev' }}
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build Revision Worker image
+        run: |
+          docker buildx build \
+            --platform linux/arm64 --provenance=false --sbom=false --load \
+            -f Dockerfile.revision-worker -t revision-worker:ci .
+
+      - name: Smoke test Chromium
+        run: |
+          docker run --rm --read-only --tmpfs /tmp:rw,exec,size=512m \
+            --user 10001:10001 --entrypoint python revision-worker:ci \
+            -c 'from playwright.sync_api import sync_playwright; p = sync_playwright().start(); b = p.chromium.launch(headless=True); page = b.new_page(); page.set_content("<h1>OK</h1>"); assert page.locator("h1").inner_text() == "OK"; b.close(); p.stop()'
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v6.1.1
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
+          role-session-name: landerai-${{ env.DEPLOY_ENV }}-revision-worker-deploy
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Log in to Amazon ECR
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Push Revision Worker image
+        id: image
+        env:
+          ECR_REGISTRY: ${{ steps.ecr.outputs.registry }}
+          BOOTSTRAP: ${{ github.event_name == 'workflow_dispatch' && inputs.bootstrap_revision_worker }}
+        run: |
+          set -euo pipefail
+          repository="${ECR_REGISTRY}/${PROJECT_NAME}-${DEPLOY_ENV}-revision-worker"
+          image_uri="${repository}:${GITHUB_SHA}"
+          docker tag revision-worker:ci "${image_uri}"
+          docker push "${image_uri}"
+          if [[ "${BOOTSTRAP}" == "true" ]]; then
+            docker tag revision-worker:ci "${repository}:bootstrap"
+            docker push "${repository}:bootstrap"
+          fi
+          echo "uri=${image_uri}" >> "${GITHUB_OUTPUT}"
+
+      - name: Deploy Revision Worker image
+        if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.bootstrap_revision_worker)
+        env:
+          IMAGE_URI: ${{ steps.image.outputs.uri }}
+        run: |
+          set -euo pipefail
+          function_name="${PROJECT_NAME}-${DEPLOY_ENV}-revision_worker_lambda"
+          aws lambda update-function-code \
+            --function-name "${function_name}" \
+            --image-uri "${IMAGE_URI}" \
+            --region "${AWS_REGION}"
+          aws lambda wait function-updated \
+            --function-name "${function_name}" \
+            --region "${AWS_REGION}"

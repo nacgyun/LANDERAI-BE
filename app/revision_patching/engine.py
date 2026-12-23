@@ -2,7 +2,6 @@
 from pathlib import Path
 import time
 
-from playwright.sync_api import sync_playwright
 from app.revision_patching.schema import PatchPlan, CSS_PROPERTIES, ATTRIBUTES, BOOLEAN_ATTRIBUTES
 from app.revision_patching.particles import correct_particles
 
@@ -23,6 +22,8 @@ def apply_patch_plan(source_html, plan, chromium_path=None, *, correct_korean_pa
     formatting. Application checks are at desktop 1440x900; media rules are retained,
     but this function does not claim mobile/user-intent/preservation evaluation.
     """
+    from playwright.sync_api import sync_playwright
+
     started = time.perf_counter()
     plan = plan if isinstance(plan, PatchPlan) else PatchPlan.model_validate(plan)
     with sync_playwright() as p:
