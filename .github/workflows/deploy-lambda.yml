@@ -1,10 +1,6 @@
 name: Backend CI/CD
 
 on:
-  pull_request:
-    branches:
-      - develop
-      - main
   workflow_dispatch:
     inputs:
       bootstrap_revision_worker:

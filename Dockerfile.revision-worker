@@ -6,8 +6,12 @@ ENV PLAYWRIGHT_BROWSERS_PATH=/opt/playwright \
     HOME=/tmp
 
 WORKDIR /var/task
+
 COPY requirements.txt requirements-revision-worker.txt ./
-RUN pip install --no-cache-dir -r requirements-revision-worker.txt \
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libatomic1 \
+    && pip install --no-cache-dir -r requirements-revision-worker.txt \
     && python -m playwright install --with-deps chromium \
     && chmod -R a+rX /opt/playwright \
     && rm -rf /var/lib/apt/lists/*
