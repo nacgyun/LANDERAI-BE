@@ -21,8 +21,11 @@ from app.repositories.s3_repository import (
     upload_landing_page_revision_html,
 )
 from app.schemas.revision import LandingPageRevision, LandingPageRevisionCreateRequest
-from app.services.openai_service import revise_landing_page
-
+from app.revision_patching.hybrid import revise_landing_page_hybrid as revise_landing_page
+from app.common.page_features import (
+    extract_page_features,
+    FEATURE_SCHEMA_VERSION,
+)
 
 REVISION_PREVIEW_URL_EXPIRES_IN_SECONDS = 900
 REVISION_DOWNLOAD_URL_EXPIRES_IN_SECONDS = 300
@@ -169,6 +172,26 @@ def process_landing_page_revision(
             raise ValueError("Revision의 Request를 찾을 수 없습니다.")
 
         source_html = get_landing_page_html(bucket=source_bucket, key=source_key)
+
+        page_features = None
+        feature_schema_version = None
+
+        try:
+            page_features = extract_page_features(
+                html=source_html,
+                category=request_item["industry"],
+            )
+            feature_schema_version = FEATURE_SCHEMA_VERSION
+
+        except Exception as exc:
+            print(
+                f"[Revision] page feature extraction failed "
+                f"request_id={request_id} "
+                f"revision_id={revision_id} "
+                f"error_type={type(exc).__name__}",
+                flush=True,
+            )
+        
         generated, input_tokens, output_tokens = revise_landing_page(
             source_html=source_html,
             revision_prompt=revision["revision_prompt"],
@@ -187,6 +210,10 @@ def process_landing_page_revision(
             html_s3_key=storage["html_s3_key"],
             input_tokens=input_tokens,
             output_tokens=output_tokens,
+            generation_metadata=getattr(generated, "metadata", {}),
+
+            page_features=page_features,
+            feature_schema_version=feature_schema_version,
             updated_at=_now(),
         )
     except Exception as err:

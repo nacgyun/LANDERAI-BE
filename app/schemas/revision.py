@@ -23,6 +23,8 @@ class LandingPageRevision(BaseModel):
     revision_id: str
     request_id: str
     source_revision_id: str | None = None
+    page_features: dict | None = None
+    feature_schema_version: str | None = None
     revision_prompt: str | None = None
     source_type: Literal["VARIANT", "REVISION"]
     source_variant: Literal["A", "B"] | None = None
@@ -34,6 +36,9 @@ class LandingPageRevision(BaseModel):
     status: RevisionStatus
     error_type: str | None = None
     error_message: str | None = None
+    revision_input_tokens: int | None = None
+    revision_output_tokens: int | None = None
+    revision_generation: dict | None = None
 
 
 class LandingPageRevisionListResponse(BaseModel):
