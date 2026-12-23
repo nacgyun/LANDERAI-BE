@@ -1,0 +1,7 @@
+**
+!requirements.txt
+!requirements-revision-worker.txt
+!app/
+!app/**
+**/__pycache__/
+**/*.pyc
