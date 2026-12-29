@@ -137,6 +137,10 @@ class RevisionStorageTests(unittest.TestCase):
             revision_service.process_landing_page_revision("req_123", "rev_new")
 
         complete.assert_called_once()
+        self.assertEqual(
+            complete.call_args.kwargs["generation_metadata"]["patchpicker"]["reason"],
+            "disabled",
+        )
         processing.assert_called_once()
         self.assertEqual(processing.call_args.args[0], "rev_new")
         self.assertEqual(complete.call_args.args[:2], ("req_123", "rev_new"))

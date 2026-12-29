@@ -4,7 +4,7 @@ from html import unescape
 import json
 import re
 import time
-from typing import Any, Callable
+from typing import Any, Callable, Literal
 
 from pydantic import ValidationError
 
@@ -49,6 +49,7 @@ def revise_landing_page_hybrid(
     *,
     source_html: str,
     revision_prompt: str,
+    initial_route: Literal["PATCH", "FULL"] = "PATCH",
     client=None,
     applier: Callable = apply_patch_plan,
     full_generator: Callable = _full_fallback,
@@ -58,7 +59,7 @@ def revise_landing_page_hybrid(
     API and browser infrastructure errors are raised for SQS retry. Deterministic
     planning/application failures use the classified retry and fallback policy.
     """
-    if not settings.REVISION_PATCH_ENABLED:
+    if not settings.REVISION_PATCH_ENABLED or initial_route == "FULL":
         generated, input_tokens, output_tokens = full_generator(source_html, revision_prompt)
         return (
             RevisionGenerationResult(
@@ -68,7 +69,7 @@ def revise_landing_page_hybrid(
                     "initial_route": "FULL",
                     "final_route": "FULL",
                     "fallback_used": False,
-                    "fallback_reason": "patch_disabled",
+                    "fallback_reason": None if settings.REVISION_PATCH_ENABLED else "patch_disabled",
                     "patch_attempts": 0,
                     "full_attempts": 1,
                 },
