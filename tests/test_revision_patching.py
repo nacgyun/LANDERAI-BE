@@ -150,3 +150,17 @@ def test_lambda_browser_crash_goes_directly_to_full_fallback(monkeypatch):
     assert len(completions.calls) == 1
     assert "--single-process" in chromium.launch.call_args.kwargs["args"]
     browser.close.assert_called_once()
+def test_selected_full_skips_planning():
+    client = MagicMock()
+    full = MagicMock(return_value=(SimpleNamespace(title="New", html="new"), 3, 4))
+    result, tokens_in, tokens_out = revise_landing_page_hybrid(
+        source_html="source", revision_prompt="change", client=client,
+        initial_route="FULL", full_generator=full,
+    )
+    client.chat.completions.create.assert_not_called()
+    full.assert_called_once_with("source", "change")
+    assert (tokens_in, tokens_out) == (3, 4)
+    assert result.metadata == {
+        "initial_route": "FULL", "final_route": "FULL", "fallback_used": False,
+        "fallback_reason": None, "patch_attempts": 0, "full_attempts": 1,
+    }

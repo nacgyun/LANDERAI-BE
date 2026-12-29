@@ -1,4 +1,7 @@
 import uuid
+import json
+
+from app.patchpicker.router import select_revision_route
 from datetime import datetime, timezone
 
 from botocore.exceptions import BotoCoreError, ClientError
@@ -192,9 +195,15 @@ def process_landing_page_revision(
                 flush=True,
             )
         
+        decision = select_revision_route(revision["revision_prompt"], page_features)
+        print(json.dumps({
+            "event": "patchpicker", "request_id": request_id, "revision_id": revision_id,
+            **decision.metadata(),
+        }), flush=True)
         generated, input_tokens, output_tokens = revise_landing_page(
             source_html=source_html,
             revision_prompt=revision["revision_prompt"],
+            initial_route=decision.route,
         )
         storage = upload_landing_page_revision_html(
             user_id=request_item["user_id"],
@@ -210,7 +219,7 @@ def process_landing_page_revision(
             html_s3_key=storage["html_s3_key"],
             input_tokens=input_tokens,
             output_tokens=output_tokens,
-            generation_metadata=getattr(generated, "metadata", {}),
+            generation_metadata={**getattr(generated, "metadata", {}), "patchpicker": decision.metadata()},
 
             page_features=page_features,
             feature_schema_version=feature_schema_version,

@@ -10,9 +10,10 @@ def _is_local_env() -> bool:
     return settings.APP_ENV == "local"
 
 
-def _build_dynamodb_resource():
+def _build_dynamodb_resource(config=None):
     client_kwargs = {
         "region_name": settings.REGION_NAME,
+        "config": config,
     }
 
     if _is_local_env():
@@ -230,5 +231,6 @@ def get_rag_design_plan_table():
     return dynamodb.Table(settings.RAG_DESIGN_PLAN_TABLE_NAME)
 
 
-def get_core_table():
-    return dynamodb.Table(settings.CORE_TABLE_NAME)
+def get_core_table(*, config=None):
+    resource = _build_dynamodb_resource(config) if config else dynamodb
+    return resource.Table(settings.CORE_TABLE_NAME)
