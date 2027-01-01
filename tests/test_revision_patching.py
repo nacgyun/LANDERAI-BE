@@ -2,7 +2,6 @@ import json
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
-from app.revision_patching.hybrid import revise_landing_page_hybrid
 from app.revision_patching.engine import PatchError
 from app.schemas.landing_page import LandingPageGenerationResponse
 
