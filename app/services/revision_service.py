@@ -30,6 +30,16 @@ from app.common.page_features import (
     FEATURE_SCHEMA_VERSION,
 )
 
+from app.config.settings import settings
+
+from app.patchpicker.exploration import (
+    select_exploration
+)
+
+from app.messaging.exploration_publisher import (
+    publish_exploration_requested
+)
+
 REVISION_PREVIEW_URL_EXPIRES_IN_SECONDS = 900
 REVISION_DOWNLOAD_URL_EXPIRES_IN_SECONDS = 300
 
@@ -195,16 +205,68 @@ def process_landing_page_revision(
                 flush=True,
             )
         
-        decision = select_revision_route(revision["revision_prompt"], page_features)
-        print(json.dumps({
-            "event": "patchpicker", "request_id": request_id, "revision_id": revision_id,
-            **decision.metadata(),
-        }), flush=True)
-        generated, input_tokens, output_tokens = revise_landing_page(
-            source_html=source_html,
-            revision_prompt=revision["revision_prompt"],
-            initial_route=decision.route,
+        decision = select_revision_route(
+            revision["revision_prompt"],
+            page_features
         )
+        ##여기서 P/F 확인
+        exploration = select_exploration(
+            decision=decision,
+            revision_id=revision_id,
+            rate_percent=(
+                settings.PATCHPICKER_EXPLORATION_RATE_PERCENT
+            )
+        )
+
+        exploration["publish_status"] = "not_requested"
+
+        if exploration["selected"]:
+
+            try:
+                message_id = publish_exploration_requested(
+                    request_id=request_id,
+                    revision_id=revision_id,
+                    source_revision_id=source_revision_id,
+                    model_name=decision.model_name,
+                    model_version=decision.model_version,
+                    policy_version=exploration["policy_version"]
+                )
+
+                exploration["publish_status"] = "published"
+                exploration["message_id"] = message_id
+
+            except Exception as exc:
+
+                exploration["publish_status"] = "publish_failed"
+                exploration["error_type"] = type(exc).__name__
+
+                print(
+                    f"[Exploration] publish failed "
+                    f"revision_id={revision_id} "
+                    f"error_type={type(exc).__name__}",
+                    flush=True
+                )
+
+        patchpicker_metadata = {
+            **decision.metadata(),
+            "exploration": exploration
+        }
+
+        print(json.dumps({
+            "event": "patchpicker",
+            "request_id": request_id,
+            "revision_id": revision_id,
+            **patchpicker_metadata
+        }), flush=True)
+
+        generated, input_tokens, output_tokens = (
+            revise_landing_page(
+                source_html=source_html,
+                revision_prompt=revision["revision_prompt"],
+                initial_route=decision.route
+            )
+        )
+
         storage = upload_landing_page_revision_html(
             user_id=request_item["user_id"],
             request_id=request_id,
@@ -219,7 +281,10 @@ def process_landing_page_revision(
             html_s3_key=storage["html_s3_key"],
             input_tokens=input_tokens,
             output_tokens=output_tokens,
-            generation_metadata={**getattr(generated, "metadata", {}), "patchpicker": decision.metadata()},
+            generation_metadata={
+                **getattr(generated, "metadata", {}),
+                "patchpicker": patchpicker_metadata
+            },
 
             page_features=page_features,
             feature_schema_version=feature_schema_version,

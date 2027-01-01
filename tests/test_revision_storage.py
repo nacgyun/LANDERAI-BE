@@ -320,6 +320,36 @@ class RevisionStorageTests(unittest.TestCase):
             "req_123", "rev_123", mark_failed_on_error=True
         )
 
+    def test_exploration_s3_key_isolated_by_attempt_id(self):
+        params = {
+            "user_id": "user_001",
+            "request_id": "req_001",
+            "revision_id": "rev_001",
+        }
+
+        key_a = s3_repository.build_exploration_html_key(
+            **params,
+            attempt_id="attempt_A",
+        )
+
+        key_b = s3_repository.build_exploration_html_key(
+            **params,
+            attempt_id="attempt_B",
+        )
+
+        self.assertNotEqual(key_a, key_b)
+
+        self.assertEqual(
+            key_a,
+            "explorations/user_001/req_001/"
+            "rev_001/attempt_A/index.html",
+        )
+
+        self.assertEqual(
+            key_b,
+            "explorations/user_001/req_001/"
+            "rev_001/attempt_B/index.html",
+        )
 
 if __name__ == "__main__":
     unittest.main()

@@ -75,6 +75,36 @@ def build_landing_page_revision_key(
         f"revisions/{safe_revision_id}/index.html"
     )
 
+def build_exploration_html_key(
+    *,
+    user_id: str,
+    request_id: str,
+    revision_id: str,
+    attempt_id: str,
+) -> str:
+
+    identifiers = (
+        user_id,
+        request_id,
+        revision_id,
+        attempt_id,
+    )
+
+    if any(
+        not value.strip() or value in {".", ".."}
+        for value in identifiers
+    ):
+        raise ValueError("Invalid exploration identifier")
+
+    safe_user_id = quote(user_id, safe="-_.~")
+    safe_request_id = quote(request_id, safe="-_.~")
+    safe_revision_id = quote(revision_id, safe="-_.~")
+    safe_attempt_id = quote(attempt_id, safe="-_.~")
+
+    return (
+        f"explorations/{safe_user_id}/{safe_request_id}/"
+        f"{safe_revision_id}/{safe_attempt_id}/index.html"
+    )
 
 def build_published_landing_page_key(*, site_slug: str) -> str:
     safe_site_slug = quote(site_slug, safe="-_.~")
@@ -174,6 +204,54 @@ def upload_landing_page_revision_html(
         "html_url": html_url,
     }
 
+def upload_exploration_html(
+    *,
+    user_id: str,
+    request_id: str,
+    revision_id: str,
+    attempt_id: str,
+    html: str,
+) -> dict:
+
+    if not html.strip():
+        raise ValueError("Exploration HTML must not be empty")
+
+    key = build_exploration_html_key(
+        user_id=user_id,
+        request_id=request_id,
+        revision_id=revision_id,
+        attempt_id=attempt_id,
+    )
+
+    if _use_local_storage():
+        stored = _write_landing_page_html_to_local_file(
+            key=key,
+            html=html,
+        )
+
+        return {
+            "html_s3_bucket": stored["html_s3_bucket"],
+            "html_s3_key": stored["html_s3_key"],
+        }
+
+    if not settings.S3_BUCKET_NAME:
+        raise ValueError(
+            "S3_BUCKET_NAME is required when using S3 storage"
+        )
+
+    _get_s3_client().put_object(
+        Bucket=settings.S3_BUCKET_NAME,
+        Key=key,
+        Body=html.encode("utf-8"),
+        ContentType="text/html; charset=utf-8",
+        ContentDisposition="attachment",
+        CacheControl="private, no-store",
+    )
+
+    return {
+        "html_s3_bucket": settings.S3_BUCKET_NAME,
+        "html_s3_key": key,
+    }
 
 def get_landing_page_html(*, bucket: str, key: str) -> str:
     if bucket == "local":
