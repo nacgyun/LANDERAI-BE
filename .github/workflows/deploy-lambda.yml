@@ -167,10 +167,15 @@ jobs:
       - name: Smoke test Chromium
         run: |
           docker run --rm -i --read-only --tmpfs /tmp:rw,exec,size=512m \
+            -e AWS_EC2_METADATA_DISABLED=true \
             -e AWS_LAMBDA_FUNCTION_NAME=revision-worker-smoke-test \
             --user 10001:10001 --entrypoint python revision-worker:ci \
             - <<'PY'
           from app.revision_patching.engine import apply_patch_plan
+          
+          from app.lambdas.exploration_worker_handler import lambda_handler
+
+          assert callable(lambda_handler)
 
           result = apply_patch_plan(
               '<html><body><h1 id="title">Old</h1></body></html>',
@@ -221,6 +226,26 @@ jobs:
             --function-name "${function_name}" \
             --image-uri "${IMAGE_URI}" \
             --region "${AWS_REGION}"
+          aws lambda wait function-updated \
+            --function-name "${function_name}" \
+            --region "${AWS_REGION}"
+
+      - name: Deploy Exploration Worker image
+        if: vars.EXPLORATION_WORKER_DEPLOY_ENABLED == 'true' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.bootstrap_revision_worker))
+
+        env:
+          IMAGE_URI: ${{ steps.image.outputs.uri }}
+
+        run: |
+          set -euo pipefail
+
+          function_name="${PROJECT_NAME}-${DEPLOY_ENV}-exploration_worker_lambda"
+
+          aws lambda update-function-code \
+            --function-name "${function_name}" \
+            --image-uri "${IMAGE_URI}" \
+            --region "${AWS_REGION}"
+
           aws lambda wait function-updated \
             --function-name "${function_name}" \
             --region "${AWS_REGION}"

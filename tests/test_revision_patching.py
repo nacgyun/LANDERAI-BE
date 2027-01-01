@@ -6,6 +6,13 @@ from app.revision_patching.hybrid import revise_landing_page_hybrid
 from app.revision_patching.engine import PatchError
 from app.schemas.landing_page import LandingPageGenerationResponse
 
+import pytest
+
+from app.revision_patching.hybrid import (
+    revise_landing_page_hybrid,
+    execute_patch_only
+)
+
 
 def _response(payload: dict, *, prompt_tokens: int = 100, completion_tokens: int = 20):
     return SimpleNamespace(
@@ -164,3 +171,125 @@ def test_selected_full_skips_planning():
         "initial_route": "FULL", "final_route": "FULL", "fallback_used": False,
         "fallback_reason": None, "patch_attempts": 0, "full_attempts": 1,
     }
+
+def test_patch_only_success():
+
+    client, completions = _client(
+        _response(_text_plan())
+    )
+
+    result, input_tokens, output_tokens = (
+        execute_patch_only(
+            source_html="<html><title>Shop</title>Old</html>",
+            revision_prompt="Change Old to New",
+            client=client,
+            applier=lambda source, plan, chromium_path=None: {
+                "html": source.replace("Old", "New")
+            }
+        )
+    )
+
+    assert result.patch_success is True
+    assert result.failure_reason is None
+    assert result.metadata["patch_attempts"] == 1
+    assert "New" in result.html
+
+    assert (input_tokens, output_tokens) == (100, 20)
+    assert len(completions.calls) == 1
+
+
+def test_patch_only_does_not_execute_full(monkeypatch):
+
+    client, completions = _client(
+        _response(_text_plan())
+    )
+
+    full_mock = MagicMock(
+        side_effect=AssertionError(
+            "FULL must not be executed"
+        )
+    )
+
+    monkeypatch.setattr(
+        "app.revision_patching.hybrid._full_fallback",
+        full_mock
+    )
+
+    monkeypatch.setattr(
+        "app.revision_patching.hybrid.revise_landing_page",
+        full_mock
+    )
+
+    def applier(source, plan, chromium_path=None):
+        raise PatchError(
+            "unsupported_attribute",
+            "Unsupported attribute"
+        )
+
+    result, input_tokens, output_tokens = (
+        execute_patch_only(
+            source_html="<html>Old</html>",
+            revision_prompt="Change attribute",
+            client=client,
+            applier=applier
+        )
+    )
+
+    assert result.patch_success is False
+    assert result.html is None
+    assert result.failure_reason == "unsupported_attribute"
+    assert result.metadata["patch_attempts"] == 1
+
+    assert (input_tokens, output_tokens) == (100, 20)
+    assert len(completions.calls) == 1
+
+    full_mock.assert_not_called()
+
+def test_patch_only_retry_exhausted():
+
+    client, completions = _client(
+        _response(_text_plan()),
+        _response(_text_plan())
+    )
+
+    def applier(source, plan, chromium_path=None):
+        raise PatchError(
+            "target_count_mismatch",
+            "Target not found"
+        )
+
+    result, input_tokens, output_tokens = (
+        execute_patch_only(
+            source_html="<html>Old</html>",
+            revision_prompt="Change text",
+            client=client,
+            applier=applier
+        )
+    )
+
+    assert result.patch_success is False
+    assert result.html is None
+    assert result.failure_reason == "target_count_mismatch"
+    assert result.metadata["patch_attempts"] == 2
+
+    assert (input_tokens, output_tokens) == (200, 40)
+    assert len(completions.calls) == 2
+
+
+def test_patch_only_api_error():
+
+    client = MagicMock()
+
+    client.chat.completions.create.side_effect = (
+        RuntimeError("API unavailable")
+    )
+
+    with pytest.raises(
+        RuntimeError,
+        match="API unavailable"
+    ):
+        execute_patch_only(
+            source_html="<html>Old</html>",
+            revision_prompt="Change text",
+            client=client
+        )

@@ -2,6 +2,7 @@ from decimal import Decimal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from pydantic import Field
 
 class Settings(BaseSettings):
     OPENAI_API_KEY: str | None = None
@@ -43,6 +44,15 @@ class Settings(BaseSettings):
     PATCHPICKER_PROBE_LEASE_SECONDS: int = 15
     PATCHPICKER_CLIENT_ID_PARAMETER_NAME: str | None = None
     PATCHPICKER_CLIENT_SECRET_PARAMETER_NAME: str | None = None
+    PATCHPICKER_EXPLORATION_RATE_PERCENT: int = Field(
+        default=0,
+        ge=0,
+        le=100
+    )
+
+    EXPLORATION_QUEUE_URL: str | None = None
+    EXPLORATION_QUEUE_ARN: str | None = None
+    EXPLORATION_DLQ_ARN: str | None = None
     PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH: str | None = None
     LOCAL_STORAGE_DIR: str = ".local-storage"
 
